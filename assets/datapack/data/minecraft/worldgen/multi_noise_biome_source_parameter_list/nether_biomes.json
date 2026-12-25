@@ -1,0 +1,49 @@
+{
+  "biomes": [
+    {"parameters": {
+      "temperature": [0.000000000, 0.000000000],
+      "humidity": [0.000000000, 0.000000000],
+      "continentalness": [0.000000000, 0.000000000],
+      "erosion": [0.000000000, 0.000000000],
+      "depth": [0.000000000, 0.000000000],
+      "weirdness": [0.000000000, 0.000000000],
+      "offset": 0.000000000
+    }, "biome": "minecraft:nether_wastes"},
+    {"parameters": {
+      "temperature": [0.000000000, 0.000000000],
+      "humidity": [-0.500000000, -0.500000000],
+      "continentalness": [0.000000000, 0.000000000],
+      "erosion": [0.000000000, 0.000000000],
+      "depth": [0.000000000, 0.000000000],
+      "weirdness": [0.000000000, 0.000000000],
+      "offset": 0.000000000
+    }, "biome": "minecraft:soul_sand_valley"},
+    {"parameters": {
+      "temperature": [0.400000006, 0.400000006],
+      "humidity": [0.000000000, 0.000000000],
+      "continentalness": [0.000000000, 0.000000000],
+      "erosion": [0.000000000, 0.000000000],
+      "depth": [0.000000000, 0.000000000],
+      "weirdness": [0.000000000, 0.000000000],
+      "offset": 0.000000000
+    }, "biome": "minecraft:crimson_forest"},
+    {"parameters": {
+      "temperature": [0.000000000, 0.000000000],
+      "humidity": [0.500000000, 0.500000000],
+      "continentalness": [0.000000000, 0.000000000],
+      "erosion": [0.000000000, 0.000000000],
+      "depth": [0.000000000, 0.000000000],
+      "weirdness": [0.000000000, 0.000000000],
+      "offset": 0.375000000
+    }, "biome": "minecraft:warped_forest"},
+    {"parameters": {
+      "temperature": [-0.500000000, -0.500000000],
+      "humidity": [0.000000000, 0.000000000],
+      "continentalness": [0.000000000, 0.000000000],
+      "erosion": [0.000000000, 0.000000000],
+      "depth": [0.000000000, 0.000000000],
+      "weirdness": [0.000000000, 0.000000000],
+      "offset": 0.174999997
+    }, "biome": "minecraft:basalt_deltas"}
+  ]
+}

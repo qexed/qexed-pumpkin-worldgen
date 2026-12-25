@@ -1,2 +1,87 @@
 # qexed-pumpkin-worldgen
-基于pumpkin服务端的qexed的世界生成插件
+
+基于 [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) 世界生成流水线的 qexed 可选世界生成插件（**GPL-3.0-only**）。
+
+本仓库是独立的 GPL 侧服务/二进制：fork 了 Pumpkin 的世界生成代码，通过 stdin/stdout 长度前缀帧协议对外提供 26.4.1（协议 779）命名 NBT 区块。qexed 本体（MIT）只包含独立的协议客户端桥接 crate `qexed_world_pumpkin_bridge`，**不链接、不包含任何 Pumpkin 源码或头文件**。
+
+## 来源与许可证
+
+- 上游：`Pumpkin-MC/Pumpkin`，`https://github.com/Pumpkin-MC/Pumpkin`
+- fork 基线：`731287dd6026db5f6c08bdb7b02aa05897bc4307`（`0.3.0+26.4.1-26.70`，2026-12-24）
+- 上游主许可证：`GPL-3.0-only`，原件保留在根目录 [`LICENSE`](LICENSE)
+- 复制并保留的 crate：`pumpkin-codecs`、`pumpkin-config`、`pumpkin-data`、`pumpkin-datafix`、`pumpkin-nbt`、`pumpkin-util`、`pumpkin-world`、`pumpkin-worldgen-api`、`pumpkin-worldgen-math`
+- `pumpkin-worldgen-api` / `pumpkin-worldgen-math` 的 `Cargo.toml` 仍保留上游 `MIT OR Apache-2.0` 声明；整个 fork 组合作品按 `GPL-3.0-only` 分发，详见 [`NOTICE.md`](NOTICE.md)
+- 官方 26.4.1 数据包（`assets/datapack/data`）从 Mojang 官方 server jar 提取，用于 `pumpkin-data` 代码生成与运行时世界生成；相关资源权利归 Mojang/上游项目，见 `assets/NOTICE.md`
+- 翻译与 bedrock 资源（`assets/translations`、`assets/en_us_*.json`、`assets/converted*` 等）随上游复制，遵循上游许可与归属
+
+### 相对上游的修改
+
+1. 仅保留世界生成所需 9 个 crate，裁剪了工作区成员与 release profile 中未复制的包；`Cargo.lock` 重新生成。
+2. 新增 `crates/qexed-pumpkin-worldgen`（GPL-3.0-only）：
+   - 加载/缓存 `get_world_gen(seed, dimension)` 生成器；
+   - 调用 `pumpkin_world::chunk_system::generate_single_chunk(..., StagedChunkEnum::Full)` 生成完整区块；
+   - 用 `ChunkData::to_bytes()` 输出 26.4.1 命名 NBT；
+   - 提供 stdin/stdout 二进制帧 IPC 服务与协议编解码/单元测试（见下）。
+3. 补齐 `assets/` 运行与编译所需资源（官方 26.4.1 数据包、翻译、测试资源等）。
+
+## 协议（v1，全部整数为 little-endian）
+
+帧布局：
+
+```
+frame  = u32 body_len (little-endian) + body[body_len]
+请求 body = u8 version(=1) + u32 seq + u8 op + payload
+响应 body = u8 version(=1) + u32 seq + u8 status + payload
+```
+
+- `body_len` 不超过 `MAX_FRAME_BYTES = 64 MiB`。
+- `op`：
+  - `1` Ping：无负载；成功响应负载为空。
+  - `2` GenerateChunk：负载为 `i64 seed` + `u16 dim_len` + UTF-8 维度 id + `i32 chunk_x` + `i32 chunk_z`；成功响应负载为完整 26.4.1 命名 NBT 字节。
+  - `3` Shutdown：无负载；成功响应后服务退出。
+- `status`：`0` 成功；`1` 失败，响应负载为 UTF-8 错误信息。
+- 服务端支持维度：`minecraft:overworld` / `minecraft:the_nether` / `minecraft:the_end`（也接受 `overworld` / `nether` / `end`）。
+- stdin/stdout 仅传输协议帧；日志与错误只写 stderr；单连接串行处理，请求 `seq` 原样回显。
+
+## 构建
+
+要求 Rust 1.97+（本仓库开发环境 rustc 1.98.1）。
+
+```powershell
+cargo build --release -p qexed-pumpkin-worldgen
+# 产物：target/release/qexed-pumpkin-worldgen(.exe)
+```
+
+说明：
+
+- `crates/pumpkin-data/build.rs` 在 `assets/datapack/data/minecraft` 已存在时不会联网下载；否则会下载 Minecraft 26.4.1 server jar 并提取数据包，也可设置 `PUMPKIN_MINECRAFT_SERVER_JAR` 指向本地 server jar。
+- 本仓库已包含提取好的官方 26.4.1 数据包。
+
+运行测试（含协议往返与一次真实区块生成）：
+
+```powershell
+cargo test -p qexed-pumpkin-worldgen --lib
+```
+
+## 在 qexed 中启用（可选插件）
+
+qexed 侧的 MIT 桥接插件为 `qexed_world_pumpkin_bridge`（插件 id `qexed.world.pumpkin_bridge`），只在设置环境变量时注册，默认原版世界生成与行为完全不变：
+
+```powershell
+$env:QEXED_PUMPKIN_WORLDGEN_BIN = "E:\path\to\qexed-pumpkin-worldgen.exe"
+# 可选，仅覆盖桥接器参数：
+$env:QEXED_PUMPKIN_WORLDGEN_SEED = "12345"
+$env:QEXED_PUMPKIN_WORLDGEN_DIMENSION = "minecraft:overworld"
+cargo run -p qexed_server
+```
+
+- 桥接器声明依赖 `qexed.world.vanilla`，启用后通过 `CoreSdk::switch_chunk(..., EngineMode::Optimized)` 把主区块引擎替换为本服务，原版仍作为回退引擎；
+- 未设置 `QEXED_PUMPKIN_WORLDGEN_BIN` 时不注册该插件，默认原版插件列表与区块生成零变化；
+- 桥接器不实现 `ctx.provide::<dyn ChunkSource>()`（原版已提供），避免 `ServiceAlreadyProvided`；
+- 插件卸载/服务退出时 `on_cleanup` 调用 `CoreSdk::remove_plugin` 自动回退到原版并关闭子进程。
+
+## 性能与限制
+
+- 每次 GenerateChunk 调用 `generate_single_chunk(..., StagedChunkEnum::Full)`；Full 阶段会推进 3×3 邻域的群系、结构、噪声、地表、雕刻、特征、光照、生成点等完整阶段，单次调用开销明显大于 qexed 默认原版优化引擎。
+- 子进程对 `(seed, dimension)` 的生成器做缓存；请求串行处理，桥接客户端在子进程异常退出后下次调用自动重启。
+- 当前未做区块生成结果缓存/批量流水线/服务端持久化（生成的方块改动仍由 qexed `PlayWorld` 管理），后续可扩展。

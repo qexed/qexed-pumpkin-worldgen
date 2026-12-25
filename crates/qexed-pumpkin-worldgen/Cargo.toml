@@ -1,0 +1,19 @@
+[package]
+name = "qexed-pumpkin-worldgen"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-only"
+description = "GPL-3.0 Pumpkin-derived world generation IPC service for qexed (optional plugin)"
+
+[[bin]]
+name = "qexed-pumpkin-worldgen"
+path = "src/main.rs"
+
+[dependencies]
+pumpkin-world.workspace = true
+pumpkin-data.workspace = true
+pumpkin-util.workspace = true
+
+[lints]
+workspace = true
