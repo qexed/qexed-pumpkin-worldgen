@@ -2,7 +2,7 @@
 
 基于 [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) 世界生成流水线的 qexed 可选世界生成插件（**GPL-3.0-only**）。
 
-本仓库是独立的 GPL 侧服务/二进制：fork 了 Pumpkin 的世界生成代码，通过 stdin/stdout 长度前缀帧协议对外提供 26.4.1（协议 779）命名 NBT 区块。qexed 本体（MIT）只包含独立的协议客户端桥接 crate `qexed_world_pumpkin_bridge`，**不链接、不包含任何 Pumpkin 源码或头文件**。
+本仓库是独立的 GPL 侧服务/二进制：fork 了 Pumpkin 的世界生成代码，通过 stdin/stdout 长度前缀帧协议对外提供 26.4.1（协议 779）命名 NBT 区块。qexed 本体（MIT）只包含通用的外部进程插件加载器与协议客户端（`qexed_plugin::process`），**不链接、不包含任何 Pumpkin 源码或头文件**；本插件完全通过 qexed 的 `plugins/` 目录接入，无需修改 qexed 代码。
 
 ## 来源与许可证
 
@@ -63,22 +63,29 @@ cargo build --release -p qexed-pumpkin-worldgen
 cargo test -p qexed-pumpkin-worldgen --lib
 ```
 
-## 在 qexed 中启用（可选插件）
+## 在 qexed 中启用（可选插件，无需修改 qexed 本体）
 
-qexed 侧的 MIT 桥接插件为 `qexed_world_pumpkin_bridge`（插件 id `qexed.world.pumpkin_bridge`），只在设置环境变量时注册，默认原版世界生成与行为完全不变：
+qexed 的 `PluginManager` 内置通用外部进程插件加载器（`runtime = "process"`，MIT 侧仅包含协议客户端，不含任何 Pumpkin 代码）。本插件就是一个插件目录：
 
-```powershell
-$env:QEXED_PUMPKIN_WORLDGEN_BIN = "E:\path\to\qexed-pumpkin-worldgen.exe"
-# 可选，仅覆盖桥接器参数：
-$env:QEXED_PUMPKIN_WORLDGEN_SEED = "12345"
-$env:QEXED_PUMPKIN_WORLDGEN_DIMENSION = "minecraft:overworld"
-cargo run -p qexed_server
+```text
+<QEXED_ROOT>/plugins/qexed-pumpkin-worldgen/
+  plugin.toml                  # 本仓库 plugin/plugin.toml
+  qexed-pumpkin-worldgen.exe
 ```
 
-- 桥接器声明依赖 `qexed.world.vanilla`，启用后通过 `CoreSdk::switch_chunk(..., EngineMode::Optimized)` 把主区块引擎替换为本服务，原版仍作为回退引擎；
-- 未设置 `QEXED_PUMPKIN_WORLDGEN_BIN` 时不注册该插件，默认原版插件列表与区块生成零变化；
-- 桥接器不实现 `ctx.provide::<dyn ChunkSource>()`（原版已提供），避免 `ServiceAlreadyProvided`；
-- 插件卸载/服务退出时 `on_cleanup` 调用 `CoreSdk::remove_plugin` 自动回退到原版并关闭子进程。
+一键安装（自动构建 release 并复制到同级 `qexed_r1/plugins/`）：
+
+```powershell
+.\install.ps1                 # 或 -QexedRoot E:\code\qexed_r1 / -PluginsDir <plugins 目录> / -Build
+```
+
+也可以手动把 `plugin/plugin.toml` 和构建好的二进制一起复制到 qexed 的 `plugins/qexed-pumpkin-worldgen/` 目录，然后直接启动 `qexed_server`，**不需要设置环境变量，也不需要改动 qexed 的任何代码**：
+
+- `plugin.toml` 声明 `runtime = "process"`、`entry = "qexed-pumpkin-worldgen"`（相对插件目录解析，自动补平台 `.exe`）以及依赖 `qexed.world.vanilla`；
+- qexed 发现后启动本进程，Ping 成功即通过 `CoreSdk::switch_chunk` 切换主区块引擎（`EngineMode::Optimized`），原版仍作为回退引擎；启动日志中 `enabled` 计数会增加 1；
+- 删除/重命名插件目录即恢复默认原版世界生成；运行期禁用插件时自动回退原版并优雅关闭子进程（2 秒超时后强杀）；
+- 种子/维度跟随 qexed 的 `QEXED_WORLD_SEED`（默认 `12345`）与 `QEXED_WORLD_DIMENSION`（默认 `minecraft:overworld`），在每次 GenerateChunk 请求中传给本进程；
+- 不需要任何 `QEXED_PUMPKIN_*` 环境变量。
 
 ## 性能与限制
 
