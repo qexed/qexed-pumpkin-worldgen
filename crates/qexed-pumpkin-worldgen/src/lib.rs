@@ -48,7 +48,7 @@ pub const STATUS_OK: u8 = 0;
 pub const STATUS_ERROR: u8 = 1;
 
 /// 服务支持的维度。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DimensionKind {
     /// 主世界。
     Overworld,
@@ -56,36 +56,62 @@ pub enum DimensionKind {
     Nether,
     /// 末地。
     End,
+    /// 合法 `namespace:path` 自定义维度；生成时回退 Overworld 生成器。
+    Custom(String),
 }
 
 impl DimensionKind {
-    /// 解析维度 id（完整 `minecraft:` 前缀或常见短名）。
+    /// 解析维度 id（完整 `minecraft:` 前缀、常见短名或合法 `namespace:path` 自定义维度）。
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim() {
             "minecraft:overworld" | "overworld" => Ok(Self::Overworld),
             "minecraft:the_nether" | "the_nether" | "nether" => Ok(Self::Nether),
             "minecraft:the_end" | "the_end" | "end" => Ok(Self::End),
+            other if is_custom_dimension_key(other) => {
+                Ok(Self::Custom(other.to_ascii_lowercase()))
+            }
             other => Err(format!("unsupported dimension `{other}`")),
         }
     }
 
     /// 规范化维度名。
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Overworld => "minecraft:overworld",
             Self::Nether => "minecraft:the_nether",
             Self::End => "minecraft:the_end",
+            Self::Custom(key) => key.as_str(),
         }
     }
 
     fn to_pumpkin(self) -> Dimension {
         match self {
-            Self::Overworld => Dimension::OVERWORLD,
+            Self::Overworld | Self::Custom(_) => Dimension::OVERWORLD,
             Self::Nether => Dimension::THE_NETHER,
             Self::End => Dimension::THE_END,
         }
     }
+}
+
+/// Minecraft 资源位置键 `namespace:path`（自定义维度必须显式给出命名空间）。
+fn is_custom_dimension_key(raw: &str) -> bool {
+    let Some((namespace, path)) = raw.split_once(':') else {
+        return false;
+    };
+    if namespace.is_empty()
+        || path.is_empty()
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path.contains("..")
+    {
+        return false;
+    }
+    let valid_namespace = |ch: char| {
+        ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '_' | '-' | '.')
+    };
+    let valid_path = |ch: char| valid_namespace(ch) || ch == '/';
+    namespace.chars().all(valid_namespace) && path.chars().all(valid_path)
 }
 
 /// 请求消息。
@@ -456,20 +482,16 @@ impl ChunkGeneratorService {
         chunk_z: i32,
     ) -> Result<Vec<u8>, String> {
         let kind = DimensionKind::parse(dimension)?;
-        let key = (seed, kind);
-        if !self.generators.contains_key(&key) {
-            let generator = get_world_gen(
+        let pumpkin_dimension = kind.clone().to_pumpkin();
+        let generator = self.generators.entry((seed, kind)).or_insert_with(|| {
+            get_world_gen(
                 Seed(seed as u64),
-                kind.to_pumpkin(),
+                pumpkin_dimension,
                 false,
                 Vec::new(),
                 String::new(),
-            );
-            self.generators.insert(key, generator);
-        }
-        let Some(generator) = self.generators.get(&key) else {
-            return Err("failed to initialize world generator".to_string());
-        };
+            )
+        });
         generate_chunk_nbt(generator.as_ref(), chunk_x, chunk_z)
     }
 
@@ -512,8 +534,20 @@ mod tests {
         let mut bytes = encode_request(&Request::Ping { seq: 1 });
         bytes[0] = 99;
         assert!(decode_request(&bytes).is_err());
-        assert!(DimensionKind::parse("minecraft:the_end").is_ok());
-        assert!(DimensionKind::parse("custom:dimension").is_err());
+        assert_eq!(
+            DimensionKind::parse("minecraft:the_end").expect("end"),
+            DimensionKind::End
+        );
+        assert!(matches!(
+            DimensionKind::parse("custom:dimension"),
+            Ok(DimensionKind::Custom(_))
+        ));
+        // 非法短名/空命名空间/非法路径仍报错。
+        assert!(DimensionKind::parse("invalid").is_err());
+        assert!(DimensionKind::parse("qexed:").is_err());
+        assert!(DimensionKind::parse(":lobby").is_err());
+        assert!(DimensionKind::parse("Qexed:Lobby").is_err());
+        assert!(DimensionKind::parse("qexed:../escape").is_err());
     }
 
     #[test]
@@ -547,5 +581,62 @@ mod tests {
         if let Ok(path) = std::env::var("QEXED_PUMPKIN_SAMPLE_NBT") {
             std::fs::write(path, &nbt).expect("write sample chunk NBT");
         }
+    }
+
+    #[test]
+    fn generates_three_vanilla_dimensions() {
+        let mut service = ChunkGeneratorService::new();
+        for dimension in [
+            "minecraft:overworld",
+            "minecraft:the_nether",
+            "minecraft:the_end",
+        ] {
+            let nbt = service
+                .generate_nbt(12345, dimension, 0, 0)
+                .expect("generate vanilla dimension chunk");
+            assert!(
+                nbt.len() > 4096,
+                "{dimension} chunk NBT is unexpectedly small: {}",
+                nbt.len()
+            );
+        }
+        assert_eq!(service.generator_count(), 3);
+    }
+
+    #[test]
+    fn custom_dimensions_fall_back_to_overworld_generator() {
+        let mut service = ChunkGeneratorService::new();
+        let overworld = service
+            .generate_nbt(12345, "minecraft:overworld", 0, 0)
+            .expect("generate overworld chunk");
+        // Pumpkin 的 NBT 复合标签序列化顺序不稳定（HashMap 迭代），因此只校验
+        // 回退维度枚举、长度与完整状态，而不逐字节比较两次序列化结果。
+        for dimension in [
+            "qexed:xiangqi_lobby",
+            "qexed:chess_lobby",
+            "qexed:xiangqi_game",
+            "acme:arena",
+        ] {
+            let kind = DimensionKind::parse(dimension).expect("valid custom dimension");
+            assert_eq!(kind.as_str(), dimension);
+            assert_eq!(kind.to_pumpkin(), Dimension::OVERWORLD);
+            let nbt = service
+                .generate_nbt(12345, dimension, 0, 0)
+                .expect("generate custom dimension chunk");
+            assert_eq!(
+                nbt.len(),
+                overworld.len(),
+                "{dimension} must produce an overworld-equivalent chunk"
+            );
+            assert!(
+                nbt.windows(b"minecraft:full".len())
+                    .any(|window| window == b"minecraft:full"),
+                "{dimension} must produce a full level chunk"
+            );
+        }
+        // 不同自定义维度按请求键隔离缓存，共 1 主世界 + 4 自定义生成器。
+        assert_eq!(service.generator_count(), 5);
+        assert!(service.generate_nbt(12345, "invalid", 0, 0).is_err());
+        assert_eq!(service.generator_count(), 5);
     }
 }
