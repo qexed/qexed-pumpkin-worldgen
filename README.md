@@ -40,7 +40,7 @@ frame  = u32 body_len (little-endian) + body[body_len]
   - `2` GenerateChunk：负载为 `i64 seed` + `u16 dim_len` + UTF-8 维度 id + `i32 chunk_x` + `i32 chunk_z`；成功响应负载为完整 26.4.1 命名 NBT 字节。
   - `3` Shutdown：无负载；成功响应后服务退出。
 - `status`：`0` 成功；`1` 失败，响应负载为 UTF-8 错误信息。
-- 服务端支持维度：`minecraft:overworld` / `minecraft:the_nether` / `minecraft:the_end`（也接受 `overworld` / `nether` / `end`）。
+- 服务端支持维度：`minecraft:overworld` / `minecraft:the_nether` / `minecraft:the_end`（也接受 `overworld` / `nether` / `end`）；任意合法 `namespace:path` 自定义维度（如 `qexed:xiangqi_lobby`）会以独立缓存键回退使用 Overworld 生成器，非法维度名仍返回错误。
 - stdin/stdout 仅传输协议帧；日志与错误只写 stderr；单连接串行处理，请求 `seq` 原样回显。
 
 ## 构建
